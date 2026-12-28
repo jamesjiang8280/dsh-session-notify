@@ -175,7 +175,7 @@ window.__ModuleLoader__.load({
           ? 'video'
           : 'url'
         try { localStorage.setItem(SKIN_PREFIX + 'image', PRESET_MEDIA_BASE + preset.slot) } catch { /* ignore */ }
-        try { localStorage.setItem(SKIN_PREFIX + 'kind', kind) } catch { /* ignore */ }
+        try { localStorage.setItem(SKIN_PREFIX + 'image-kind', kind) } catch { /* ignore */ }
       }
       try {
         window.dispatchEvent(new StorageEvent('storage', { key: SKIN_PREFIX + 'image' }))
@@ -634,6 +634,7 @@ window.__ModuleLoader__.load({
             const marker = 'base64,'
             media = { mime: match[1], base64: prefs.image.slice(prefs.image.indexOf(marker) + marker.length) }
             delete prefs.image
+            delete prefs['image-kind']
             delete prefs.kind
           }
           const label = String((labelRefs.current[slot] && labelRefs.current[slot].value) || '').trim().slice(0, 60)

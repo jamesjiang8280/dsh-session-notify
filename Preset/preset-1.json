@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "slot": 1,
+  "label": "",
+  "savedAt": 1798433528542,
+  "prefs": {
+    "brightness": "135",
+    "sidebar-color-alpha": "80",
+    "wash": "40",
+    "sidebar-color": "#add1ff",
+    "image": "dsh-session-notify/preset-media/1",
+    "dialog-match-sidebar": "1",
+    "auto-theme": "1",
+    "sidebar": "65",
+    "dialog-color-alpha": "76",
+    "enabled": "1",
+    "surface": "100",
+    "contrast": "65",
+    "blur": "0",
+    "image-kind": "video",
+    "dialog-color": "#2a2a3c",
+    "kind": "video"
+  },
+  "media": null
+}

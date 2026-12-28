@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "slot": 2,
+  "label": "",
+  "savedAt": 1798425703661,
+  "prefs": {
+    "brightness": "105",
+    "sidebar-color-alpha": "80",
+    "wash": "45",
+    "sidebar-color": "#ffd68f",
+    "dialog-match-sidebar": "1",
+    "auto-theme": "1",
+    "sidebar": "100",
+    "dialog-color-alpha": "76",
+    "enabled": "1",
+    "surface": "84",
+    "contrast": "165",
+    "blur": "2",
+    "image-kind": "file",
+    "dialog-color": "#2a2a3c"
+  },
+  "media": {
+    "file": "preset-2.jpg",
+    "mime": "image/jpeg"
+  }
+}
