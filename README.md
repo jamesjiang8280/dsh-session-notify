@@ -24,6 +24,19 @@ Session notifier for DeepSeek Harness — macOS-style toasts at the top-right of
 - **默认只通知你能在侧边栏看到的顶层会话**：AI 内部派生的子会话（`header.origin = "subagent"` / `delegationDepth > 0`）没有入口可点，默认跳过；需要时可用配置 `includeSubagents: true` 打开；
 - 纯 JS，无构建步骤，Host 半 + 浏览器半。
 
+## 皮肤预设 / Skin presets（0.1.4 新增）
+
+**设置 → 通知与皮肤预设**：把「自定义皮肤」插件的当前配置集合（背景图/视频、对比度、亮度、模糊、可读性遮罩、界面/侧边栏不透明度、侧边栏底色等全部 `dsh-custom-skin:*` 项）保存为预设，共 **4 个槽位**：
+
+- **保存当前**：抓取当前配置存入槽位；若背景图是本地文件（data URL），会解码为独立文件随槽位保存；
+- **应用**：写回该槽位的全部配置并立即生效（通过合成 `storage` 事件让皮肤插件即时重读，无需刷新页面）；内置背景图通过插件媒体路由 `/dsh-session-notify/preset-media/<槽位>` 提供；
+- **清除**：删除该槽位的配置与媒体文件；
+- 每个槽位可命名（≤60 字符），显示保存时间。
+
+存储位置：插件目录下的 **`Preset/`** 文件夹（自动创建）——`preset-1.json` … `preset-4.json` 是配置快照，`preset-N.png/jpg/webp/gif/mp4` 是对应的背景图/视频文件。
+
+相关端点：`GET /dsh-session-notify/presets`（列表）、`POST /presets/save`、`POST /presets/clear`、`GET /preset-media/<slot>`（媒体）。
+
 ## 安装 / Installation
 
 ```bash

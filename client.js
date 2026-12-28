@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-session-notify',
   factory: (require) => {
     /** Loaded-bundle marker, readable from the console to verify the build. */
-    const CLIENT_VERSION = '2026-11-13.2'
+    const CLIENT_VERSION = '2026-12-28.1'
     try {
       if (typeof window !== 'undefined') window.__DSH_SESSION_NOTIFY_VERSION__ = CLIENT_VERSION
     } catch {
@@ -58,6 +58,23 @@ window.__ModuleLoader__.load({
       'dismiss': '关闭',
       'title': '会话提醒',
       'open-session': '点击跳转到该会话',
+      'sectionNav': '通知与皮肤预设',
+      'preset.title': '皮肤预设',
+      'preset.hint': '「保存当前」抓取自定义皮肤的全部配置（背景图、对比度、亮度、模糊、可读性遮罩等），共 4 个槽位，保存在插件目录的 Preset/ 文件夹；「应用」写回并立即生效。',
+      'preset.slot': '预设',
+      'preset.save': '保存当前',
+      'preset.apply': '应用',
+      'preset.clear': '清除',
+      'preset.labelPlaceholder': '预设名称（可选）',
+      'preset.empty': '空',
+      'preset.savedAt': '保存于',
+      'preset.hasMedia': '含背景图',
+      'preset.saved': '已保存当前皮肤配置',
+      'preset.saveFailed': '保存失败：',
+      'preset.applied': '已应用该预设',
+      'preset.applyEmpty': '该槽位为空，先保存再应用',
+      'preset.cleared': '已清除该槽位',
+      'preset.loadFailed': '读取预设失败',
     }
     const en = {
       'turn-end': 'Turn completed',
@@ -66,6 +83,23 @@ window.__ModuleLoader__.load({
       'dismiss': 'Dismiss',
       'title': 'Session notification',
       'open-session': 'Click to open this session',
+      'sectionNav': 'Notify & skin presets',
+      'preset.title': 'Skin presets',
+      'preset.hint': '"Save current" captures every custom-skin setting (background image, contrast, brightness, blur, readability veil…) into one of 4 slots stored in the plugin\'s Preset/ folder; "Apply" writes it back and takes effect immediately.',
+      'preset.slot': 'Preset',
+      'preset.save': 'Save current',
+      'preset.apply': 'Apply',
+      'preset.clear': 'Clear',
+      'preset.labelPlaceholder': 'Preset name (optional)',
+      'preset.empty': 'empty',
+      'preset.savedAt': 'saved',
+      'preset.hasMedia': 'with background',
+      'preset.saved': 'Current skin configuration saved',
+      'preset.saveFailed': 'Save failed: ',
+      'preset.applied': 'Preset applied',
+      'preset.applyEmpty': 'This slot is empty — save first',
+      'preset.cleared': 'Slot cleared',
+      'preset.loadFailed': 'Failed to load presets',
     }
 
     /** Stylesheet id. */
@@ -85,6 +119,68 @@ window.__ModuleLoader__.load({
 
     /** Maximum number of toasts retained on screen. */
     const MAX_VISIBLE = 50
+
+    /** Host routes for the skin-preset manager (relative, like ROUTE_PATH). */
+    const PRESETS_ROUTE = 'dsh-session-notify/presets'
+    /** Base of the per-slot background media route. */
+    const PRESET_MEDIA_BASE = 'dsh-session-notify/preset-media/'
+    /** localStorage prefix the custom-skin plugin owns. */
+    const SKIN_PREFIX = 'dsh-custom-skin:'
+
+    /** Resolve display text for plugin-level UI (settings section). */
+    function tr(key) {
+      try {
+        const lang = ((typeof navigator !== 'undefined' && navigator.language) || '').toLowerCase()
+        const dict = lang.startsWith('zh') ? zh : en
+        return dict[key] || en[key] || key
+      } catch {
+        return en[key] || key
+      }
+    }
+
+    /**
+     * Snapshot every custom-skin preference the browser currently holds.
+     * Keys are returned without the `dsh-custom-skin:` prefix.
+     * @returns a plain {key: value} object of strings.
+     */
+    function captureSkinPrefs() {
+      const prefs = {}
+      try {
+        for (let i = 0; i < localStorage.length; i += 1) {
+          const key = localStorage.key(i)
+          if (!key || !key.startsWith(SKIN_PREFIX)) continue
+          prefs[key.slice(SKIN_PREFIX.length)] = localStorage.getItem(key)
+        }
+      } catch {
+        // localStorage unavailable: capture nothing
+      }
+      return prefs
+    }
+
+    /**
+     * Write one preset back into localStorage and wake the custom-skin plugin.
+     *
+     * When the slot stores decoded media, the background is pointed at the
+     * host's media route (`url` kind) instead of a multi-megabyte data URL.
+     * A synthetic `storage` event makes the custom-skin plugin re-read its
+     * snapshot and re-apply immediately, without a page reload.
+     * @param preset - one saved slot from the host list.
+     */
+    function applySkinPreset(preset) {
+      const prefs = preset && typeof preset.prefs === 'object' ? preset.prefs : {}
+      for (const [key, value] of Object.entries(prefs)) {
+        try { localStorage.setItem(SKIN_PREFIX + key, String(value)) } catch { /* ignore */ }
+      }
+      if (preset.media) {
+        try { localStorage.setItem(SKIN_PREFIX + 'image', PRESET_MEDIA_BASE + preset.slot) } catch { /* ignore */ }
+        try { localStorage.setItem(SKIN_PREFIX + 'kind', 'url') } catch { /* ignore */ }
+      }
+      try {
+        window.dispatchEvent(new StorageEvent('storage', { key: SKIN_PREFIX + 'image' }))
+      } catch {
+        // older browsers or exotic realms: the user can reload manually
+      }
+    }
 
     /**
      * Install the macOS-style notification stylesheet once.
@@ -198,6 +294,44 @@ window.__ModuleLoader__.load({
 @keyframes dsnSlideIn {
   to { transform: translateX(0); opacity: 1; }
 }
+/* --- Skin preset manager (settings page) --- */
+.dsn-presets { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 16px; }
+.dsn-presets .dsn-preset-hint { font-size: 12px; line-height: 1.5; opacity: 0.7; margin: 0; }
+.dsn-preset-card {
+  border: 1px solid var(--dsw-border, rgba(127, 127, 127, 0.32));
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dsn-preset-head { display: flex; align-items: center; gap: 8px; }
+.dsn-preset-slot { font-weight: 600; font-size: 13px; flex-shrink: 0; }
+.dsn-preset-label {
+  flex: 1; min-width: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-border, rgba(127, 127, 127, 0.35));
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+}
+.dsn-preset-label::placeholder { opacity: 0.45; }
+.dsn-preset-meta { font-size: 11.5px; opacity: 0.65; }
+.dsn-preset-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.dsn-preset-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-border, rgba(127, 127, 127, 0.35));
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dsn-preset-btn:hover { background: rgba(127, 127, 127, 0.14); }
+.dsn-preset-btn:disabled { opacity: 0.5; cursor: default; }
+.dsn-preset-btn.primary { border-color: #0a84ff; color: #0a84ff; }
+.dsn-preset-status { font-size: 12px; opacity: 0.85; min-height: 16px; }
 @media (prefers-color-scheme: light) {
   .dsn-toast { background: rgba(245, 245, 247, 0.94); color: #1c1c1e; }
   .dsn-toast .dsn-title { color: #1c1c1e; }
@@ -452,6 +586,169 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Settings-page section shell for this plugin. Mirrors the custom-skin
+     * section: it renders the section's own child item slot.
+     */
+    function PresetSection(props) {
+      return h('div', { className: 'dsn-preset-section' },
+        props && typeof props.renderSlot === 'function'
+          ? props.renderSlot('settings.sessionNotify.item', {})
+          : null
+      )
+    }
+
+    /**
+     * The four-slot skin preset manager.
+     *
+     * Save captures every `dsh-custom-skin:*` localStorage entry (an inline
+     * data-URL background is uploaded as decoded media), Apply writes a slot
+     * back and wakes the custom-skin plugin, Clear empties the slot on disk.
+     */
+    function PresetManager() {
+      const [slots, setSlots] = useState([])
+      const [status, setStatus] = useState('')
+      const [busy, setBusy] = useState(false)
+      const labelRefs = useRef({})
+      const mountedRef = useRef(true)
+
+      const refresh = useCallback(async () => {
+        try {
+          const res = await fetch(PRESETS_ROUTE, {
+            credentials: 'same-origin',
+            headers: { Accept: 'application/json' },
+          })
+          if (!res.ok) throw new Error(String(res.status))
+          const data = await res.json()
+          if (mountedRef.current) setSlots(Array.isArray(data.presets) ? data.presets : [])
+        } catch {
+          if (mountedRef.current) setStatus(tr('preset.loadFailed'))
+        }
+      }, [])
+
+      useEffect(() => {
+        mountedRef.current = true
+        refresh()
+        return () => { mountedRef.current = false }
+      }, [refresh])
+
+      /** Capture the live skin config and store it into one slot. */
+      const saveSlot = useCallback(async (slot) => {
+        setBusy(true)
+        try {
+          const prefs = captureSkinPrefs()
+          let media
+          const match = typeof prefs.image === 'string'
+            ? /^data:([^;]+);base64,/.exec(prefs.image)
+            : null
+          if (match) {
+            const marker = 'base64,'
+            media = { mime: match[1], base64: prefs.image.slice(prefs.image.indexOf(marker) + marker.length) }
+            delete prefs.image
+            delete prefs.kind
+          }
+          const label = String((labelRefs.current[slot] && labelRefs.current[slot].value) || '').trim().slice(0, 60)
+          const res = await fetch(PRESETS_ROUTE + '/save', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slot, label, prefs, media }),
+          })
+          const payload = await res.json().catch(() => ({}))
+          if (!res.ok || payload.ok === false) throw new Error(payload.message || String(res.status))
+          await refresh()
+          if (mountedRef.current) setStatus(tr('preset.saved'))
+        } catch (err) {
+          if (mountedRef.current) setStatus(tr('preset.saveFailed') + String(err && err.message || err).slice(0, 120))
+        } finally {
+          if (mountedRef.current) setBusy(false)
+        }
+      }, [refresh])
+
+      /** Write one saved slot back into the live skin. */
+      const applySlot = useCallback((slot) => {
+        const preset = slots.find((item) => item.slot === slot)
+        if (!preset || !preset.saved) {
+          setStatus(tr('preset.applyEmpty'))
+          return
+        }
+        applySkinPreset(preset)
+        setStatus(tr('preset.applied'))
+      }, [slots])
+
+      /** Empty one slot on disk. */
+      const clearSlot = useCallback(async (slot) => {
+        setBusy(true)
+        try {
+          await fetch(PRESETS_ROUTE + '/clear', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slot }),
+          })
+          await refresh()
+          if (mountedRef.current) setStatus(tr('preset.cleared'))
+        } catch {
+          if (mountedRef.current) setStatus(tr('preset.loadFailed'))
+        } finally {
+          if (mountedRef.current) setBusy(false)
+        }
+      }, [refresh])
+
+      const fmtTime = (ts) => {
+        try {
+          return new Date(Number(ts)).toLocaleString(navigator.language, {
+            month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+          })
+        } catch {
+          return ''
+        }
+      }
+
+      return h('div', { className: 'dsn-presets' },
+        h('p', { className: 'dsn-preset-hint' }, tr('preset.hint')),
+        slots.map((item) => h('div', { className: 'dsn-preset-card', key: item.slot },
+          h('div', { className: 'dsn-preset-head' },
+            h('span', { className: 'dsn-preset-slot' }, `${tr('preset.slot')} ${item.slot}`),
+            h('input', {
+              className: 'dsn-preset-label',
+              type: 'text',
+              maxLength: 60,
+              placeholder: tr('preset.labelPlaceholder'),
+              defaultValue: item.label || '',
+              ref: (el) => { labelRefs.current[item.slot] = el },
+            }),
+          ),
+          h('div', { className: 'dsn-preset-meta' },
+            item.saved
+              ? `${tr('preset.savedAt')} ${fmtTime(item.savedAt)}${item.media ? ' · ' + tr('preset.hasMedia') : ''}`
+              : tr('preset.empty')
+          ),
+          h('div', { className: 'dsn-preset-actions' },
+            h('button', {
+              type: 'button',
+              className: 'dsn-preset-btn primary',
+              disabled: busy,
+              onClick: () => saveSlot(item.slot),
+            }, tr('preset.save')),
+            h('button', {
+              type: 'button',
+              className: 'dsn-preset-btn',
+              disabled: busy,
+              onClick: () => applySlot(item.slot),
+            }, tr('preset.apply')),
+            h('button', {
+              type: 'button',
+              className: 'dsn-preset-btn',
+              disabled: busy || !item.saved,
+              onClick: () => clearSlot(item.slot),
+            }, tr('preset.clear')),
+          ),
+        )),
+        h('div', { className: 'dsn-preset-status' }, status),
+      )
+    }
+
+    /**
      * Client plugin body: wiring only — dictionaries, stylesheet, and the
      * single shell.overlay occupant. No hooks may be called here.
      */
@@ -486,6 +783,38 @@ window.__ModuleLoader__.load({
           NotificationPanel,
         ),
       )
+
+      // Settings-page section: the four-slot skin preset manager. Mirrors the
+      // custom-skin plugin's section/child-slot shape so the settings page
+      // renders it exactly like its own rows.
+      try {
+        ctx.slots.inject('settings.section', () =>
+          ctx.slots.register(
+            {
+              name: 'settings.section',
+              id: 'session-notify',
+              order: 13,
+              label: () => tr('sectionNav'),
+              locale: NS,
+              children: { 'settings.sessionNotify.item': { kind: 'list', scope: 'root' } },
+            },
+            PresetSection,
+          ),
+        )
+        ctx.slots.inject('settings.sessionNotify.item', () =>
+          ctx.slots.register(
+            {
+              name: 'settings.sessionNotify.item',
+              id: 'session-notify-presets',
+              order: 10,
+              locale: NS,
+            },
+            PresetManager,
+          ),
+        )
+      } catch {
+        // A composition without the settings surface still keeps toasts working.
+      }
 
       // Tell the Host what this bundle can see, so `/debug` can prove which
       // client build is live and whether the session-switch service resolves.

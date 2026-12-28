@@ -21,9 +21,10 @@
 /** Required Host service: the browser HTTP carrier this plugin registers on. */
 export const inject = ['webServer']
 
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, readdir, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /** Exact path of the notification drain route. */
 export const ROUTE_PATH = '/dsh-session-notify/notifications'
@@ -33,6 +34,138 @@ const MAX_QUEUE = 200
 
 /** Polling interval (ms) for checking session events. */
 const POLL_INTERVAL_MS = 3000
+
+/** Where skin-preset snapshots live: beside this file, in the plugin folder. */
+const PRESET_DIR = join(dirname(fileURLToPath(import.meta.url)), 'Preset')
+/** Fixed number of preset slots. */
+const PRESET_SLOTS = 4
+/** Cap for a preset-save request body (a 4.5 MB video background is ~6 MB base64). */
+const PRESET_BODY_CAP = 16 * 1024 * 1024
+/** Media mimes a preset may store, mapped to file extensions. */
+const PRESET_MIME_EXT = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'video/mp4': 'mp4',
+}
+const PRESET_EXT_MIME = Object.fromEntries(
+  Object.entries(PRESET_MIME_EXT).map(([mime, ext]) => [ext, mime]),
+)
+
+/**
+ * Read one JSON request body with a hard byte cap.
+ * @param request - incoming node request.
+ * @param cap - maximum accepted bytes.
+ * @returns the parsed body, or {} for an empty body.
+ */
+async function readJsonBody(request, cap = PRESET_BODY_CAP) {
+  const chunks = []
+  let total = 0
+  for await (const chunk of request) {
+    total += chunk.length
+    if (total > cap) throw new Error('request body too large')
+    chunks.push(chunk)
+  }
+  const raw = Buffer.concat(chunks).toString('utf8')
+  return raw === '' ? {} : JSON.parse(raw)
+}
+
+/** Create the Preset directory when missing. */
+async function ensurePresetDir() {
+  await mkdir(PRESET_DIR, { recursive: true })
+}
+
+/**
+ * Read all four preset slots; missing slots come back as empty placeholders so
+ * the UI can always render a stable 4-row grid.
+ * @returns the four slots.
+ */
+async function listPresets() {
+  await ensurePresetDir()
+  const slots = []
+  for (let slot = 1; slot <= PRESET_SLOTS; slot += 1) {
+    try {
+      const raw = await readFile(join(PRESET_DIR, `preset-${slot}.json`), 'utf8')
+      const data = JSON.parse(raw)
+      slots.push({
+        slot,
+        saved: true,
+        label: typeof data.label === 'string' ? data.label : '',
+        savedAt: Number(data.savedAt) || 0,
+        prefs: data.prefs && typeof data.prefs === 'object' ? data.prefs : {},
+        media: data.media && typeof data.media === 'object' ? data.media : null,
+      })
+    } catch {
+      slots.push({ slot, saved: false, label: '', savedAt: 0, prefs: {}, media: null })
+    }
+  }
+  return slots
+}
+
+/**
+ * Write one preset slot: the JSON snapshot plus, when the captured background
+ * was an inline data URL, the decoded media file beside it.
+ * @param slot - 1..4.
+ * @param label - user-facing name, truncated to 60 chars.
+ * @param prefs - string-valued skin preferences (image/kind already stripped).
+ * @param media - {mime, base64} when the background was inline media.
+ */
+async function savePreset(slot, label, prefs, media) {
+  await ensurePresetDir()
+  const cleanPrefs = {}
+  for (const [key, value] of Object.entries(prefs && typeof prefs === 'object' ? prefs : {})) {
+    if (typeof key === 'string' && key !== '' && typeof value === 'string' && value.length <= 256 * 1024) {
+      cleanPrefs[key] = value
+    }
+  }
+
+  let mediaInfo = null
+  if (media && typeof media === 'object' && typeof media.mime === 'string' && typeof media.base64 === 'string') {
+    const ext = PRESET_MIME_EXT[media.mime]
+    if (!ext) throw new Error(`unsupported media type: ${media.mime}`)
+    const bytes = Buffer.from(media.base64, 'base64')
+    if (bytes.length === 0) throw new Error('empty media payload')
+    const file = `preset-${slot}.${ext}`
+    await writeFile(join(PRESET_DIR, file), bytes)
+    // Drop any previous media of the same slot with a different extension.
+    try {
+      const names = await readdir(PRESET_DIR)
+      for (const name of names) {
+        if (name.startsWith(`preset-${slot}.`) && name !== file) {
+          await unlink(join(PRESET_DIR, name)).catch(() => {})
+        }
+      }
+    } catch {
+      // best-effort cleanup
+    }
+    mediaInfo = { file, mime: media.mime }
+  }
+
+  const record = {
+    version: 1,
+    slot,
+    label: String(label || '').slice(0, 60),
+    savedAt: Date.now(),
+    prefs: cleanPrefs,
+    media: mediaInfo,
+  }
+  await writeFile(join(PRESET_DIR, `preset-${slot}.json`), JSON.stringify(record, null, 2))
+}
+
+/** Remove one preset slot's JSON and any media file. */
+async function clearPreset(slot) {
+  try {
+    const names = await readdir(PRESET_DIR)
+    for (const name of names) {
+      if (name.startsWith(`preset-${slot}.`)) {
+        await unlink(join(PRESET_DIR, name)).catch(() => {})
+      }
+    }
+  } catch {
+    // nothing stored for this slot
+  }
+}
 
 /** Title cache lifetime (ms) — titles change slowly, events do not. */
 const TITLE_TTL_MS = 60_000
@@ -562,6 +695,143 @@ export function apply(ctx, config = {}) {
         },
       }),
     'session-notify: live sessions endpoint',
+  )
+
+  // Skin-preset storage: list / save / clear the four slots and serve their
+  // background media. All state lives in the plugin's own Preset/ directory.
+  ctx.effect(
+    () =>
+      ctx.webServer.register({
+        kind: 'exact',
+        path: '/dsh-session-notify/presets',
+        handler: async (request, response) => {
+          if (request.method !== 'GET') {
+            response.writeHead(405, { 'cache-control': 'no-store' })
+            return response.end()
+          }
+          try {
+            const presets = await listPresets()
+            response.writeHead(200, {
+              'cache-control': 'no-store',
+              'content-type': 'application/json; charset=utf-8',
+            })
+            response.end(JSON.stringify({ presets }))
+          } catch (err) {
+            response.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
+            response.end(JSON.stringify({ ok: false, message: String(err?.message ?? err) }))
+          }
+        },
+      }),
+    'session-notify: presets list route',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.webServer.register({
+        kind: 'exact',
+        path: '/dsh-session-notify/presets/save',
+        handler: async (request, response) => {
+          if (request.method !== 'POST') {
+            response.writeHead(405, { 'cache-control': 'no-store' })
+            return response.end()
+          }
+          try {
+            const body = await readJsonBody(request)
+            const slot = Number(body.slot)
+            if (!Number.isInteger(slot) || slot < 1 || slot > PRESET_SLOTS) {
+              response.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
+              return response.end(JSON.stringify({ ok: false, message: `slot must be 1..${PRESET_SLOTS}` }))
+            }
+            await savePreset(slot, body.label, body.prefs, body.media)
+            response.writeHead(200, {
+              'cache-control': 'no-store',
+              'content-type': 'application/json; charset=utf-8',
+            })
+            response.end(JSON.stringify({ ok: true, slot }))
+          } catch (err) {
+            response.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
+            response.end(JSON.stringify({ ok: false, message: String(err?.message ?? err) }))
+          }
+        },
+      }),
+    'session-notify: presets save route',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.webServer.register({
+        kind: 'exact',
+        path: '/dsh-session-notify/presets/clear',
+        handler: async (request, response) => {
+          if (request.method !== 'POST') {
+            response.writeHead(405, { 'cache-control': 'no-store' })
+            return response.end()
+          }
+          try {
+            const body = await readJsonBody(request)
+            const slot = Number(body.slot)
+            if (!Number.isInteger(slot) || slot < 1 || slot > PRESET_SLOTS) {
+              response.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
+              return response.end(JSON.stringify({ ok: false, message: `slot must be 1..${PRESET_SLOTS}` }))
+            }
+            await clearPreset(slot)
+            response.writeHead(200, {
+              'cache-control': 'no-store',
+              'content-type': 'application/json; charset=utf-8',
+            })
+            response.end(JSON.stringify({ ok: true, slot }))
+          } catch (err) {
+            response.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
+            response.end(JSON.stringify({ ok: false, message: String(err?.message ?? err) }))
+          }
+        },
+      }),
+    'session-notify: presets clear route',
+  )
+
+  // Serve one slot's stored background media (image or short video).
+  ctx.effect(
+    () =>
+      ctx.webServer.register({
+        kind: 'prefix',
+        path: '/dsh-session-notify/preset-media',
+        handler: async (request, response) => {
+          if (request.method !== 'GET' && request.method !== 'HEAD') {
+            response.writeHead(405, { 'cache-control': 'no-store' })
+            return response.end()
+          }
+          try {
+            const pathname = new URL(request.url || '/', 'http://x').pathname
+            const match = /^\/dsh-session-notify\/preset-media\/(\d+)$/.exec(pathname)
+            const slot = match ? Number(match[1]) : NaN
+            if (!Number.isInteger(slot) || slot < 1 || slot > PRESET_SLOTS) {
+              response.writeHead(404, { 'cache-control': 'no-store' })
+              return response.end()
+            }
+            const names = await readdir(PRESET_DIR).catch(() => [])
+            // Only media files — the slot's JSON snapshot must never be served.
+            const file = names.find(
+              (name) => name.startsWith(`preset-${slot}.`) && name !== `preset-${slot}.json`,
+            )
+            if (!file) {
+              response.writeHead(404, { 'cache-control': 'no-store' })
+              return response.end()
+            }
+            const ext = file.slice(file.lastIndexOf('.') + 1)
+            const bytes = await readFile(join(PRESET_DIR, file))
+            response.writeHead(200, {
+              'cache-control': 'no-store',
+              'content-type': PRESET_EXT_MIME[ext] || 'application/octet-stream',
+              'content-length': String(bytes.length),
+            })
+            response.end(request.method === 'HEAD' ? undefined : bytes)
+          } catch {
+            response.writeHead(500, { 'cache-control': 'no-store' })
+            response.end()
+          }
+        },
+      }),
+    'session-notify: preset media route',
   )
 
   // Expose a debug endpoint to check plugin status
