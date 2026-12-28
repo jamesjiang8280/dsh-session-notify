@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-session-notify',
   factory: (require) => {
     /** Loaded-bundle marker, readable from the console to verify the build. */
-    const CLIENT_VERSION = '2026-12-28.2'
+    const CLIENT_VERSION = '2026-12-28.3'
     try {
       if (typeof window !== 'undefined') window.__DSH_SESSION_NOTIFY_VERSION__ = CLIENT_VERSION
     } catch {
@@ -159,7 +159,8 @@ window.__ModuleLoader__.load({
      * Write one preset back into localStorage and wake the custom-skin plugin.
      *
      * When the slot stores decoded media, the background is pointed at the
-     * host's media route (`url` kind) instead of a multi-megabyte data URL.
+     * host's media route — `kind` must stay `video` for video media, otherwise
+     * the presenter paints an MP4 as a CSS background image (nothing shows).
      * A synthetic `storage` event makes the custom-skin plugin re-read its
      * snapshot and re-apply immediately, without a page reload.
      * @param preset - one saved slot from the host list.
@@ -170,8 +171,11 @@ window.__ModuleLoader__.load({
         try { localStorage.setItem(SKIN_PREFIX + key, String(value)) } catch { /* ignore */ }
       }
       if (preset.media) {
+        const kind = typeof preset.media.mime === 'string' && preset.media.mime.startsWith('video/')
+          ? 'video'
+          : 'url'
         try { localStorage.setItem(SKIN_PREFIX + 'image', PRESET_MEDIA_BASE + preset.slot) } catch { /* ignore */ }
-        try { localStorage.setItem(SKIN_PREFIX + 'kind', 'url') } catch { /* ignore */ }
+        try { localStorage.setItem(SKIN_PREFIX + 'kind', kind) } catch { /* ignore */ }
       }
       try {
         window.dispatchEvent(new StorageEvent('storage', { key: SKIN_PREFIX + 'image' }))
