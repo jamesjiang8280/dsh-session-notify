@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-session-notify',
   factory: (require) => {
     /** Loaded-bundle marker, readable from the console to verify the build. */
-    const CLIENT_VERSION = '2026-12-28.1'
+    const CLIENT_VERSION = '2026-12-28.2'
     try {
       if (typeof window !== 'undefined') window.__DSH_SESSION_NOTIFY_VERSION__ = CLIENT_VERSION
     } catch {
@@ -58,7 +58,6 @@ window.__ModuleLoader__.load({
       'dismiss': '关闭',
       'title': '会话提醒',
       'open-session': '点击跳转到该会话',
-      'sectionNav': '通知与皮肤预设',
       'preset.title': '皮肤预设',
       'preset.hint': '「保存当前」抓取自定义皮肤的全部配置（背景图、对比度、亮度、模糊、可读性遮罩等），共 4 个槽位，保存在插件目录的 Preset/ 文件夹；「应用」写回并立即生效。',
       'preset.slot': '预设',
@@ -83,7 +82,6 @@ window.__ModuleLoader__.load({
       'dismiss': 'Dismiss',
       'title': 'Session notification',
       'open-session': 'Click to open this session',
-      'sectionNav': 'Notify & skin presets',
       'preset.title': 'Skin presets',
       'preset.hint': '"Save current" captures every custom-skin setting (background image, contrast, brightness, blur, readability veil…) into one of 4 slots stored in the plugin\'s Preset/ folder; "Apply" writes it back and takes effect immediately.',
       'preset.slot': 'Preset',
@@ -586,18 +584,6 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Settings-page section shell for this plugin. Mirrors the custom-skin
-     * section: it renders the section's own child item slot.
-     */
-    function PresetSection(props) {
-      return h('div', { className: 'dsn-preset-section' },
-        props && typeof props.renderSlot === 'function'
-          ? props.renderSlot('settings.sessionNotify.item', {})
-          : null
-      )
-    }
-
-    /**
      * The four-slot skin preset manager.
      *
      * Save captures every `dsh-custom-skin:*` localStorage entry (an inline
@@ -784,29 +770,18 @@ window.__ModuleLoader__.load({
         ),
       )
 
-      // Settings-page section: the four-slot skin preset manager. Mirrors the
-      // custom-skin plugin's section/child-slot shape so the settings page
-      // renders it exactly like its own rows.
+      // The four-slot skin preset manager lives INSIDE the custom-skin plugin's
+      // settings section: that section owns a list slot (`settings.customSkin.item`)
+      // which accepts multiple occupants, so this registration appends the preset
+      // manager below the skin controls — no extra section entry is added. When
+      // the custom-skin plugin is absent or disabled, the manager is not shown.
       try {
-        ctx.slots.inject('settings.section', () =>
+        ctx.slots.inject('settings.customSkin.item', () =>
           ctx.slots.register(
             {
-              name: 'settings.section',
-              id: 'session-notify',
-              order: 13,
-              label: () => tr('sectionNav'),
-              locale: NS,
-              children: { 'settings.sessionNotify.item': { kind: 'list', scope: 'root' } },
-            },
-            PresetSection,
-          ),
-        )
-        ctx.slots.inject('settings.sessionNotify.item', () =>
-          ctx.slots.register(
-            {
-              name: 'settings.sessionNotify.item',
+              name: 'settings.customSkin.item',
               id: 'session-notify-presets',
-              order: 10,
+              order: 200,
               locale: NS,
             },
             PresetManager,
